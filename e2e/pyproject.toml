@@ -10,6 +10,7 @@ requires-python = ">=3.11"
 dependencies = [
     "data-connect-hub[flight]",
     "pytest>=8.0",
+    "pytest-html>=4.1",
     "httpx>=0.27,<1",
     "grpcio>=1.66",
     "grpcio-health-checking>=1.66",
@@ -20,10 +21,16 @@ dev = [
     "ruff>=0.5",
 ]
 
+# Exclude test-only and generated directories from setuptools namespace-package
+# discovery during editable installs.
+[tool.setuptools.packages.find]
+exclude = ["reports*", "scenarios*", "tests*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
     "query: tests that execute SQL queries via Flight (require DCH_TEST_PG_URL)",
+    "rhoai: tests that patch a RHOAI DataScienceCluster and require explicit opt-in",
 ]
 
 [tool.ruff]

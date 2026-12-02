@@ -64,4 +64,15 @@ The DCH controller must install the predefined ClusterRoles before running the s
 | `e2e/env.example` | Template for required and optional E2E settings. |
 | `e2e/run-e2e.sh` | Installs test dependencies, prepares the E2E environment, and runs the default suite. |
 | `e2e/tests/` | Default E2E suite, run by `e2e/run-e2e.sh`. |
+| `e2e/tests/rhoai/` | Opt-in RHOAI DSC lifecycle and functional smoke tests. Run with `e2e/run-rhoai-e2e.sh`; skipped by the default suite. |
 | `e2e/scenarios/` | Optional deployment-state or operational scenarios. Not run by `e2e/run-e2e.sh`; run separately after preparing prerequisites with `e2e/.venv/bin/pytest e2e/scenarios/ -v`. |
+
+## 4. RHOAI DSC Integration
+
+The RHOAI suite patches `DataScienceCluster.spec.components.data.dataConnectHub`, verifies the platform-managed controller and application, runs a minimal functional smoke test, disables the component, and restores the original DSC state. It requires a pre-provisioned `dch-database-config` Secret and reuses its `[database].url` for credential/readiness validation.
+
+```bash
+./e2e/run-rhoai-e2e.sh
+```
+
+See [`tests/rhoai/README.md`](tests/rhoai/README.md) for prerequisites, cluster overrides, and cleanup behavior.

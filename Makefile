@@ -47,7 +47,7 @@ endif
 	oc-setup-flight oc-setup-rest oc-setup-all \
 	oc-build-flight oc-build-rest oc-build-all \
 	sdk-install sdk-test sdk-test-min sdk-lint sdk-fmt sdk-typecheck sdk-build sdk-package-check sdk-all \
-	e2e-venv e2e-lint e2e-fmt build-samples lint-samples \
+	e2e-venv e2e-lint e2e-fmt e2e-rhoai build-samples lint-samples \
 	setup-hooks help
 
 # -------------------------------------------------------------------
@@ -328,6 +328,9 @@ e2e-fmt: e2e-venv
 	cd $(E2E_DIR) && $(E2E_BIN)ruff format tests/ scenarios/ conftest.py
 	cd $(E2E_DIR) && $(E2E_BIN)ruff check --fix tests/ scenarios/ conftest.py
 
+e2e-rhoai:
+	./e2e/run-rhoai-e2e.sh
+
 # -------------------------------------------------------------------
 # OpenAPI docs
 # -------------------------------------------------------------------
@@ -451,3 +454,4 @@ help:
 	@echo "E2E:"
 	@echo "  e2e-lint             lint and format-check E2E tests"
 	@echo "  e2e-fmt              format and auto-fix E2E tests"
+	@echo "  e2e-rhoai            run opt-in RHOAI DSC integration tests"
