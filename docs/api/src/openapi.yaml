@@ -233,6 +233,56 @@ paths:
         "404":
           $ref: "components/responses/NotFound.yaml"
 
+  /managed-secrets:
+    get:
+      operationId: listManagedSecrets
+      summary: List ESO-targeted Secrets in the tenant namespace
+      description: >
+        Requires source=eso. Lists existing Secrets targeted by ExternalSecrets
+        in the tenant namespace, whether or not DCH connections exist. Only
+        Secrets the caller may get are returned. A verified item has a single
+        ExternalSecret using Owner creationPolicy with a matching controller
+        owner reference and UID. Orphan, Merge and ambiguous targets are
+        unverified candidates. Credential keys are names only, never values.
+        Provider and refresh metadata are omitted if they cannot be attributed
+        to a single ExternalSecret. Changes during pagination may affect later
+        pages; an empty result does not imply ESO is unavailable.
+      tags: [connections]
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [eso]
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: Pagination token from the preceding response for the same user and tenant
+      responses:
+        "200":
+          description: Authorized ESO Secret candidates
+          content:
+            application/json:
+              schema:
+                $ref: "components/schemas/ManagedSecretList.yaml"
+        "400":
+          $ref: "components/responses/BadRequest.yaml"
+        "401":
+          $ref: "components/responses/Unauthorized.yaml"
+        "403":
+          $ref: "components/responses/Forbidden.yaml"
+        "503":
+          $ref: "components/responses/ServiceUnavailable.yaml"
+
   /connections/{id}/exports/secrets/{secret_name}:
     parameters:
       - $ref: "#/components/parameters/connectionId"

@@ -9,6 +9,11 @@ rules:
   - apiGroups: ["dataconnecthub.opendatahub.io"]
     resources: ["data-store"]
     verbs: ["get"]
+  # ClusterSecretStore is cluster-scoped. Only the provider key is exposed;
+  # store authentication configuration is never returned to API callers.
+  - apiGroups: ["external-secrets.io"]
+    resources: ["clustersecretstores"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -31,3 +36,11 @@ rules:
   - apiGroups: [""]
     resources: ["secrets"]
     verbs: ["get", "create", "patch", "delete"]
+  # This ClusterRole is bound in each tenant namespace; it does not grant
+  # cluster-wide access to ESO resources or Secrets.
+  - apiGroups: ["external-secrets.io"]
+    resources: ["externalsecrets"]
+    verbs: ["list"]
+  - apiGroups: ["external-secrets.io"]
+    resources: ["secretstores"]
+    verbs: ["get"]

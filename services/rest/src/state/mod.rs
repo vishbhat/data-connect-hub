@@ -9,11 +9,13 @@ use crate::clients::flight::FlightClient;
 use crate::clients::flight::FlightDataClient;
 use commons::api::storage::MetaStore;
 use commons::api::storage::SecretStore;
+use kube_utils::eso::EsoSecretResolver;
 use tokio::sync::Mutex;
 
 pub(crate) struct ApiService {
     pub meta_store: Arc<dyn MetaStore + Send + Sync>,
     pub secret_store: Arc<dyn SecretStore + Send + Sync>,
+    pub eso_resolver: Option<Arc<dyn EsoSecretResolver>>,
     pub flight_ca_cert: Option<Vec<u8>>,
     pub service_account_token_file: Option<String>,
     pub authorizer: Option<Arc<dyn RequestAuthorizer>>,
@@ -30,11 +32,17 @@ impl ApiService {
         Self {
             meta_store,
             secret_store,
+            eso_resolver: None,
             flight_ca_cert,
             service_account_token_file,
             authorizer: None,
             flight_clients: FlightClientCache::new(),
         }
+    }
+
+    pub fn with_eso_resolver(mut self, resolver: Arc<dyn EsoSecretResolver>) -> Self {
+        self.eso_resolver = Some(resolver);
+        self
     }
 
     /// with_authorizer enables requester checks on secret references. When no

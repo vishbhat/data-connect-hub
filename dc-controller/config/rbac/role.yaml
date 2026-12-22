@@ -76,6 +76,12 @@ rules:
   verbs:
   - get
 - apiGroups:
+  - external-secrets.io
+  resources:
+  - clustersecretstores
+  verbs:
+  - get
+- apiGroups:
   - dataconnecthub.opendatahub.io
   resources:
   - dataconnectservices

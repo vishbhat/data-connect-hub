@@ -8,6 +8,7 @@ use crate::state::audit::audit_data_connection_types;
 use crate::utils::default_secret_labels;
 use actix_web::{HttpMessage, HttpRequest, HttpResponse, web};
 use arrow::array::{Array, AsArray};
+use base64::Engine;
 use commons::api::connection_types::DataConnectionType;
 use commons::api::connections::DataConnection;
 use commons::api::creds::TestCredentials;
@@ -19,6 +20,7 @@ use commons::api::storage::MetaStore;
 use commons::api::storage::SecretStore;
 use futures::StreamExt;
 use kube_utils::auth::AuthError;
+use kube_utils::eso::{EsoDiscoveryError, ManagedSecret};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -96,6 +98,135 @@ pub async fn get_connection(
         .get_data_connection(ctx.tenant_id.as_str(), id.as_str())
         .await?;
     Ok(HttpResponse::Ok().json(connection))
+}
+
+#[derive(Deserialize)]
+pub struct ManagedSecretQuery {
+    source: String,
+    limit: Option<usize>,
+    cursor: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ManagedSecretCursor {
+    tenant: String,
+    user: String,
+    last_secret: String,
+}
+
+#[derive(Serialize)]
+struct ManagedSecretsResponse {
+    items: Vec<ManagedSecret>,
+    next_cursor: Option<String>,
+}
+
+fn invalid_managed_secrets_query() -> RestErrorResponse {
+    MetaStoreError::InvalidRequest("Invalid managed-secrets query".into()).into()
+}
+
+fn decode_cursor(cursor: &str, tenant: &str, user: &str) -> Result<String, RestErrorResponse> {
+    if cursor.len() > 2048 {
+        return Err(invalid_managed_secrets_query());
+    }
+    let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(cursor)
+        .map_err(|_| invalid_managed_secrets_query())?;
+    let state: ManagedSecretCursor = serde_json::from_slice(&bytes).map_err(|_| invalid_managed_secrets_query())?;
+    if state.tenant != tenant || state.user != user || state.last_secret.is_empty() {
+        return Err(invalid_managed_secrets_query());
+    }
+    Ok(state.last_secret)
+}
+
+/// List ESO target Secrets even when no DCH connection exists. The proxy
+/// checks tenant DCH read access; the per-item check below prevents the
+/// service account from disclosing Secrets the requester cannot read.
+pub async fn list_managed_secrets(
+    service: web::Data<ApiService>,
+    ctx: web::ReqData<ApiContext>,
+    query: web::Query<ManagedSecretQuery>,
+) -> Result<HttpResponse, RestErrorResponse> {
+    if query.source != "eso" {
+        return Err(invalid_managed_secrets_query());
+    }
+    let limit = query.limit.unwrap_or(50);
+    if !(1..=100).contains(&limit) {
+        return Err(invalid_managed_secrets_query());
+    }
+    let user = ctx
+        .identity
+        .as_ref()
+        .map(|identity| identity.username.as_str())
+        .unwrap_or("development");
+    let after = query
+        .cursor
+        .as_deref()
+        .map(|cursor| decode_cursor(cursor, &ctx.tenant_id, user))
+        .transpose()?;
+    let resolver = service.eso_resolver.as_ref().ok_or_else(|| RestErrorResponse {
+        code: "eso_unavailable".into(),
+        message: "ESO discovery unavailable".into(),
+        status: 503,
+    })?;
+    let targets = resolver.list_targets(&ctx.tenant_id).await.map_err(|err| match err {
+        EsoDiscoveryError::Unavailable => RestErrorResponse {
+            code: "eso_unavailable".into(),
+            message: "ESO discovery unavailable".into(),
+            status: 503,
+        },
+        EsoDiscoveryError::TooManyExternalSecrets => RestErrorResponse {
+            code: "eso_limit_exceeded".into(),
+            message: "Too many ExternalSecrets in the tenant namespace".into(),
+            status: 503,
+        },
+    })?;
+    let mut items = Vec::new();
+    for (name, sources) in targets {
+        if after.as_ref().is_some_and(|last| &name <= last) {
+            continue;
+        }
+        // An access-review failure is an error, not a partially authorized response.
+        if let Some(authorizer) = service.authorizer.as_ref() {
+            let identity = ctx
+                .identity
+                .as_ref()
+                .ok_or_else(|| AuthError::Unauthenticated("no authenticated identity".into()))?;
+            match authorizer.check_secret_access(identity, &ctx.tenant_id, &name).await {
+                Ok(()) => {},
+                Err(AuthError::Forbidden(_)) => continue,
+                Err(err) => return Err(err.into()),
+            }
+        }
+        if let Some(item) = resolver
+            .inspect_target(&ctx.tenant_id, &name, &sources)
+            .await
+            .map_err(|_| RestErrorResponse {
+                code: "eso_unavailable".into(),
+                message: "ESO discovery unavailable".into(),
+                status: 503,
+            })?
+        {
+            items.push(item);
+            if items.len() > limit {
+                break;
+            }
+        }
+    }
+    let next_cursor = if items.len() > limit {
+        items.pop();
+        let state = ManagedSecretCursor {
+            tenant: ctx.tenant_id.clone(),
+            user: user.to_string(),
+            last_secret: items.last().expect("nonempty page").secret_name.clone(),
+        };
+        Some(
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(&state).map_err(|_| invalid_managed_secrets_query())?),
+        )
+    } else {
+        None
+    };
+    Ok(HttpResponse::Ok().json(ManagedSecretsResponse { items, next_cursor }))
 }
 
 async fn create_connection_with_creds(
@@ -1180,6 +1311,154 @@ mod tests {
         )
     }
 
+    struct StubEsoResolver {
+        inspected: RwLock<Vec<String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl kube_utils::eso::EsoSecretResolver for StubEsoResolver {
+        async fn list_targets(
+            &self,
+            namespace: &str,
+        ) -> Result<
+            std::collections::BTreeMap<String, Vec<kube_utils::eso::EsoTarget>>,
+            kube_utils::eso::EsoDiscoveryError,
+        > {
+            assert_eq!(namespace, "test-tenant");
+            Ok(["a-creds", "b-creds"]
+                .into_iter()
+                .map(|name| (name.to_string(), vec![]))
+                .collect())
+        }
+        async fn inspect_target(
+            &self,
+            namespace: &str,
+            name: &str,
+            _targets: &[kube_utils::eso::EsoTarget],
+        ) -> Result<Option<kube_utils::eso::ManagedSecret>, kube_utils::eso::EsoDiscoveryError> {
+            assert_eq!(namespace, "test-tenant");
+            self.inspected.write().unwrap().push(name.to_string());
+            Ok(Some(kube_utils::eso::ManagedSecret {
+                secret_name: name.into(),
+                verified: true,
+                provider: Some("vault".into()),
+                credential_keys: vec!["URI".into()],
+                refresh_interval: Some("30s".into()),
+                last_refresh_time: Some("2026-01-01T00:00:00Z".into()),
+            }))
+        }
+    }
+
+    fn managed_secrets_service(
+        authorizer: Arc<StubAuthorizer>,
+        resolver: Arc<StubEsoResolver>,
+    ) -> web::Data<ApiService> {
+        web::Data::new(
+            ApiService::new(Arc::new(StubMetaStore), Arc::new(StubSecretStore::new()), None, None)
+                .with_authorizer(authorizer)
+                .with_eso_resolver(resolver),
+        )
+    }
+
+    #[actix_web::test]
+    async fn managed_secrets_never_inspects_denied_secrets() {
+        let resolver = Arc::new(StubEsoResolver {
+            inspected: RwLock::new(vec![]),
+        });
+        let app = test::init_service(
+            App::new()
+                .app_data(managed_secrets_service(
+                    Arc::new(StubAuthorizer::denying()),
+                    resolver.clone(),
+                ))
+                .configure(test_app_config),
+        )
+        .await;
+        let req = test::TestRequest::get()
+            .uri(&api_path("/managed-secrets?source=eso"))
+            .insert_header(("x-tenant-id", "test-tenant"))
+            .insert_header(("x-remote-user", "some-user"))
+            .to_request();
+        let resp = test::call_service(&app, req).await;
+        assert_eq!(resp.status(), 200);
+        let body: serde_json::Value = test::read_body_json(resp).await;
+        assert_eq!(body, serde_json::json!({"items":[],"next_cursor":null}));
+        assert!(resolver.inspected.read().unwrap().is_empty());
+    }
+
+    #[actix_web::test]
+    async fn managed_secrets_rejects_unknown_source_and_bad_limit() {
+        let resolver = Arc::new(StubEsoResolver {
+            inspected: RwLock::new(vec![]),
+        });
+        let app = test::init_service(
+            App::new()
+                .app_data(managed_secrets_service(
+                    Arc::new(StubAuthorizer::allowing()),
+                    resolver.clone(),
+                ))
+                .configure(test_app_config),
+        )
+        .await;
+        for path in [
+            "/managed-secrets?source=vault",
+            "/managed-secrets?source=eso&limit=0",
+            "/managed-secrets?source=eso&limit=101",
+        ] {
+            let req = test::TestRequest::get()
+                .uri(&api_path(path))
+                .insert_header(("x-tenant-id", "test-tenant"))
+                .insert_header(("x-remote-user", "some-user"))
+                .to_request();
+            assert_eq!(test::call_service(&app, req).await.status(), 400);
+        }
+        assert!(resolver.inspected.read().unwrap().is_empty());
+    }
+
+    #[actix_web::test]
+    async fn managed_secrets_pages_authorized_metadata_without_connections() {
+        let resolver = Arc::new(StubEsoResolver {
+            inspected: RwLock::new(vec![]),
+        });
+        let app = test::init_service(
+            App::new()
+                .app_data(managed_secrets_service(
+                    Arc::new(StubAuthorizer::allowing()),
+                    resolver.clone(),
+                ))
+                .configure(test_app_config),
+        )
+        .await;
+        let request = |url: String, user: &str| {
+            test::TestRequest::get()
+                .uri(&url)
+                .insert_header(("x-tenant-id", "test-tenant"))
+                .insert_header(("x-remote-user", user.to_string()))
+                .to_request()
+        };
+        let first = test::call_service(
+            &app,
+            request(api_path("/managed-secrets?source=eso&limit=1"), "some-user"),
+        )
+        .await;
+        assert_eq!(first.status(), 200);
+        let body: serde_json::Value = test::read_body_json(first).await;
+        assert_eq!(body["items"][0]["secret_name"], "a-creds");
+        assert_eq!(body["items"][0]["verified"], true);
+        assert_eq!(body["items"][0]["provider"], "vault");
+        assert_eq!(body["items"][0]["credential_keys"], serde_json::json!(["URI"]));
+        assert_eq!(body["items"][0]["refresh_interval"], "30s");
+        assert_eq!(body["items"][0]["last_refresh_time"], "2026-01-01T00:00:00Z");
+        let cursor = body["next_cursor"].as_str().unwrap();
+        let url = api_path(&format!("/managed-secrets?source=eso&limit=1&cursor={cursor}"));
+        let other_user = test::call_service(&app, request(url.clone(), "other-user")).await;
+        assert_eq!(other_user.status(), 400);
+        let second = test::call_service(&app, request(url, "some-user")).await;
+        let second_body: serde_json::Value = test::read_body_json(second).await;
+        assert_eq!(second_body["items"][0]["secret_name"], "b-creds");
+        assert!(second_body["next_cursor"].is_null());
+    }
+
     fn test_app_config(cfg: &mut web::ServiceConfig) {
         cfg.service(
             web::scope(&format!("/api/{API_VERSION}/data"))
@@ -1188,6 +1467,7 @@ mod tests {
                 .route("/connections", web::get().to(list_connections))
                 .route("/connections", web::post().to(create_connection))
                 .route("/connections/{id}", web::get().to(get_connection))
+                .route("/managed-secrets", web::get().to(list_managed_secrets))
                 .route("/connections/{id}", web::patch().to(patch_connection))
                 .route("/connections/{id}", web::delete().to(delete_connection))
                 .route("/connection-types", web::get().to(list_connection_types))

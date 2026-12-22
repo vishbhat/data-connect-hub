@@ -2664,9 +2664,12 @@ dependencies = [
  "kube",
  "moka",
  "ossl",
+ "rustls",
  "rustls-ossl",
+ "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tokio",
  "tracing",
 ]
 
@@ -3952,6 +3955,7 @@ dependencies = [
  "arrow",
  "arrow-flight",
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "clap",
  "commons",

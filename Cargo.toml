@@ -110,6 +110,7 @@ http = "1"
 http-body = "1"
 http-body-util = "0.1"
 uuid = { version = "1", features = ["v4"] }
+base64 = "0.22"
 chrono = "0.4"
 parquet = { version = "60.2", default-features = false, features = ["arrow", "async", "snap", "zstd", "lz4"] }
 arrow-csv = "60.2"

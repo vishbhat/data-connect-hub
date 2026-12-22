@@ -33,6 +33,18 @@ data:
                     apiGroup: ""
                     resource: secrets
                     verb: create
+        - path: /api/v1alpha1/data/managed-secrets
+          mappings:
+            - methods: [get]
+              resources:
+                - rewrites:
+                    byHttpHeader:
+                      name: X-Tenant-Id
+                  resourceAttributes:
+                    namespace: "{{.FromHeader}}"
+                    apiGroup: dataconnecthub.opendatahub.io
+                    resource: data-connections
+                    verb: get
         - path: /api/v1alpha1/data/connections/*/readiness
           mappings:
             - methods: [post]

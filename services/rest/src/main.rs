@@ -59,6 +59,7 @@ fn api_routes(cfg: &mut web::ServiceConfig, _service: Arc<ApiService>) {
                 .route("/connections", web::get().to(list_connections))
                 .route("/connections", web::post().to(create_connection))
                 .route("/connections/{id}", web::get().to(get_connection))
+                .route("/managed-secrets", web::get().to(list_managed_secrets))
                 .route("/connections/{id}", web::patch().to(patch_connection))
                 .route("/connections/{id}", web::delete().to(delete_connection))
                 .route(
@@ -244,7 +245,8 @@ async fn main() -> Result<()> {
         Arc::new(secret_store),
         flight_ca_cert,
         config.server.sa_token_file.clone(),
-    );
+    )
+    .with_eso_resolver(Arc::new(kube_utils::eso::KubeEsoSecretResolver::try_default().await?));
     if config.auth.enabled {
         tracing::info!("Auth enabled (cache TTL: {}s)", config.auth.cache_ttl_secs);
         let auth_client = kube_utils::auth::KubeAuthClient::try_default(

@@ -230,6 +230,7 @@ func (r *DataConnectServiceReconciler) readPlatformConfig(ctx context.Context, n
 // *-secret-access ClusterRoles under config/base.
 // +kubebuilder:rbac:groups=dataconnecthub.opendatahub.io,resources=data-connections;data-connection-types,verbs=get;create;patch;delete
 // +kubebuilder:rbac:groups=dataconnecthub.opendatahub.io,resources=data-store,verbs=get
+// +kubebuilder:rbac:groups=external-secrets.io,resources=clustersecretstores,verbs=get
 // +kubebuilder:rbac:groups=dataconnecthub.opendatahub.io,resources=flight-services,verbs=create
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=services;configmaps;serviceaccounts,verbs=get;list;watch;create;update;patch;delete

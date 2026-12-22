@@ -224,6 +224,49 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /managed-secrets:
+    get:
+      operationId: listManagedSecrets
+      summary: List ESO-targeted Secrets in the tenant namespace
+      description: |
+        Requires source=eso. Lists existing Secrets targeted by ExternalSecrets in the tenant namespace, whether or not DCH connections exist. Only Secrets the caller may get are returned. A verified item has a single ExternalSecret using Owner creationPolicy with a matching controller owner reference and UID. Orphan, Merge and ambiguous targets are unverified candidates. Credential keys are names only, never values. Provider and refresh metadata are omitted if they cannot be attributed to a single ExternalSecret. Changes during pagination may affect later pages; an empty result does not imply ESO is unavailable.
+      tags:
+        - connections
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema:
+            type: string
+            enum:
+              - eso
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+          description: Pagination token from the preceding response for the same user and tenant
+      responses:
+        '200':
+          description: Authorized ESO Secret candidates
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ManagedSecretList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
   /connections/{id}/exports/secrets/{secret_name}:
     parameters:
       - $ref: '#/components/parameters/connectionId'
@@ -836,6 +879,50 @@ components:
             Connector-specific non-credential configuration (e.g. host, port, bucket). Keys and values are strings.
           additionalProperties:
             type: string
+    ManagedSecret:
+      type: object
+      description: |
+        One existing ESO target Secret visible to the requester. The tenant namespace comes from x-tenant-id. A false verified value is a candidate, not proof of exclusive ESO management. No credential values are returned.
+      required:
+        - secret_name
+        - verified
+        - credential_keys
+      properties:
+        secret_name:
+          type: string
+        verified:
+          type: boolean
+          description: |
+            True only for one unambiguous Owner-policy ExternalSecret with a matching controller owner UID and target name. Orphan, Merge and multiple targets are false.
+        provider:
+          type: string
+          description: The provider key of the referenced SecretStore or ClusterSecretStore, if resolvable
+        credential_keys:
+          type: array
+          items:
+            type: string
+          description: All Kubernetes Secret data key names, not necessarily all written by ESO
+        refresh_interval:
+          type: string
+          description: The matching ExternalSecret spec.refreshInterval, if available
+        last_refresh_time:
+          type: string
+          format: date-time
+          description: The matching ExternalSecret status.refreshTime, if available
+    ManagedSecretList:
+      type: object
+      required:
+        - items
+        - next_cursor
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ManagedSecret'
+        next_cursor:
+          type: string
+          nullable: true
+          description: Resume token, or null when no more authorized items remain
     TestCredentials:
       type: object
       description: Credentials to test against a data source without creating any resources.

@@ -92,6 +92,10 @@ rules:
 - apiGroups: [dataconnecthub.opendatahub.io]
   resources: [data-store]
   verbs: [get]
+# Needed to install the operand ClusterRole's cluster-store provider lookup.
+- apiGroups: [external-secrets.io]
+  resources: [clustersecretstores]
+  verbs: [get]
 - apiGroups: [dataconnecthub.opendatahub.io]
   resources: [flight-services]
   verbs: [create]
